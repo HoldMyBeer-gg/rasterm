@@ -42,6 +42,9 @@ struct DemoScene {
     use_gold: bool,
 }
 
+/// Top to bottom, in radians: about 32 degrees, which frames the demo models.
+const FIELD_OF_VIEW: f32 = 0.562;
+
 const DEMOS: &[DemoScene] = &[
     DemoScene {
         name: "Triforce",
@@ -441,7 +444,7 @@ impl App {
         self.camera_controller.update(dt);
         let cam_pos = self.camera_controller.camera_position();
 
-        self.camera.projection = Mat4::perspective_rh(60.0_f32.to_radians(), aspect, 0.1, 1000.0);
+        self.camera.projection = Mat4::perspective_rh(FIELD_OF_VIEW, aspect, 0.1, 1000.0);
 
         self.camera.view = Mat4::look_at_rh(cam_pos, Vec3::ZERO, Vec3::Y);
 

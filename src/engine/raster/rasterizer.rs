@@ -85,23 +85,21 @@ impl Raster {
     {
         let width = target.width();
         let height = target.height();
-        let w_f = width as f32;
-        let h_f = height as f32;
-        let half_w = w_f * 0.5;
-        let half_h = h_f * 0.5;
+        let half_w = width as f32 * 0.5;
+        let half_h = height as f32 * 0.5;
 
         // Transform to screen space
         let p0 = Vec2::new(
-            (cv0.position.x / cv0.position.w) * w_f + half_w,
-            (-cv0.position.y / cv0.position.w) * h_f + half_h,
+            (cv0.position.x / cv0.position.w) * half_w + half_w,
+            (-cv0.position.y / cv0.position.w) * half_h + half_h,
         );
         let p1 = Vec2::new(
-            (cv1.position.x / cv1.position.w) * w_f + half_w,
-            (-cv1.position.y / cv1.position.w) * h_f + half_h,
+            (cv1.position.x / cv1.position.w) * half_w + half_w,
+            (-cv1.position.y / cv1.position.w) * half_h + half_h,
         );
         let p2 = Vec2::new(
-            (cv2.position.x / cv2.position.w) * w_f + half_w,
-            (-cv2.position.y / cv2.position.w) * h_f + half_h,
+            (cv2.position.x / cv2.position.w) * half_w + half_w,
+            (-cv2.position.y / cv2.position.w) * half_h + half_h,
         );
 
         // Triangle area (2x, signed)
@@ -142,8 +140,9 @@ impl Raster {
                     continue;
                 }
 
-                // Interpolate depth
-                let frag_depth = w0 * iz0 + w1 * iz1 + w2 * iz2;
+                // Only 1/w runs evenly across the screen, so that is what
+                // gets interpolated. The depth is the distance itself.
+                let frag_depth = 1.0 / (w0 * iz0 + w1 * iz1 + w2 * iz2);
 
                 // Depth test
                 if frag_depth <= depth.get(x, y) {

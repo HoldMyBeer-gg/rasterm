@@ -1,4 +1,5 @@
-/// Depth buffer for Z-buffering
+/// Depth buffer for Z-buffering: how far away the nearest thing drawn at each
+/// pixel is, or infinity where nothing has been drawn
 pub struct DepthBuffer {
     width: usize,
     height: usize,
