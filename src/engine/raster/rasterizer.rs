@@ -2,8 +2,29 @@ use super::clip::{clip_triangle_near, ClipVertex};
 use super::{DepthBuffer, FragmentProgram, Vertex, VertexProgram};
 use crate::engine::render::Texture;
 use glam::{Vec2, Vec4};
+use std::ops::Range;
 
 pub struct Raster;
+
+/// A triangle laid out on the screen, ready to be filled in.
+pub(crate) struct Placed {
+    corners: [Vec2; 3],
+    inv_area: f32,
+    /// Each corner's numbers and one, all over w.
+    varyings: [Vertex; 3],
+    inv_w: [f32; 3],
+    columns: Range<usize>,
+    rows: Range<usize>,
+}
+
+/// Some whole rows of the picture, which one thread has to itself.
+pub(crate) struct Band<'a> {
+    pub first_row: usize,
+    pub width: usize,
+    /// RGBA, four to a pixel.
+    pub color: &'a mut [f32],
+    pub depth: &'a mut [f32],
+}
 
 impl Raster {
     /// Render a triangle using programmable vertex and fragment shaders.
@@ -22,116 +43,128 @@ impl Raster {
         V: VertexProgram,
         F: FragmentProgram<Uniform = V::Uniform>,
     {
-        // Execute vertex shader for each vertex
-        let mut varying_0 = Vertex::new(vertex_0.len());
-        let mut varying_1 = Vertex::new(vertex_1.len());
-        let mut varying_2 = Vertex::new(vertex_2.len());
-        let mut position_0 = Vec4::ZERO;
-        let mut position_1 = Vec4::ZERO;
-        let mut position_2 = Vec4::ZERO;
-
-        vertex_program.main(uniform, vertex_0, &mut varying_0, &mut position_0);
-        vertex_program.main(uniform, vertex_1, &mut varying_1, &mut position_1);
-        vertex_program.main(uniform, vertex_2, &mut varying_2, &mut position_2);
-
-        // Near-plane clip
-        let cv0 = ClipVertex {
-            position: position_0,
-            varying: varying_0,
-        };
-        let cv1 = ClipVertex {
-            position: position_1,
-            varying: varying_1,
-        };
-        let cv2 = ClipVertex {
-            position: position_2,
-            varying: varying_2,
-        };
-
-        let clipped = clip_triangle_near(&cv0, &cv1, &cv2);
-        if clipped.len() < 3 {
+        let (width, height) = (target.width(), target.height());
+        assert_eq!(
+            (width, height),
+            (depth.width(), depth.height()),
+            "the picture and its depth buffer are different sizes"
+        );
+        if width == 0 || height == 0 {
             return;
         }
-
-        // Rasterize each resulting triangle
-        for (i0, i1, i2) in clipped.triangles() {
-            let clip_v0 = clipped.get(i0);
-            let clip_v1 = clipped.get(i1);
-            let clip_v2 = clipped.get(i2);
-            Self::rasterize_clipped(
-                fragment_program,
-                depth,
-                target,
-                uniform,
-                clip_v0,
-                clip_v1,
-                clip_v2,
-            );
+        let corners = [vertex_0, vertex_1, vertex_2]
+            .map(|vertex| Self::run_vertex(vertex_program, uniform, vertex));
+        let mut placed = Vec::new();
+        Self::place(
+            [&corners[0], &corners[1], &corners[2]],
+            width,
+            height,
+            &mut placed,
+        );
+        let mut band = Band {
+            first_row: 0,
+            width,
+            color: target.data_mut(),
+            depth: depth.data_mut(),
+        };
+        for triangle in &placed {
+            Self::fill(fragment_program, uniform, triangle, &mut band);
         }
     }
 
-    /// Rasterize a single clipped triangle using bounding-box + edge function approach.
-    /// This is simpler and more correct than scanline rasterization.
-    fn rasterize_clipped<F>(
-        fragment_program: &F,
-        depth: &mut DepthBuffer,
-        target: &mut Texture,
-        uniform: &F::Uniform,
-        cv0: &ClipVertex,
-        cv1: &ClipVertex,
-        cv2: &ClipVertex,
-    ) where
-        F: FragmentProgram,
-    {
-        let width = target.width();
-        let height = target.height();
+    /// Run the vertex shader on one vertex.
+    pub(crate) fn run_vertex<V: VertexProgram>(
+        program: &V,
+        uniform: &V::Uniform,
+        vertex: &Vertex,
+    ) -> ClipVertex {
+        let mut out = ClipVertex {
+            position: Vec4::ZERO,
+            varying: Vertex::new(vertex.len()),
+        };
+        program.main(uniform, vertex, &mut out.varying, &mut out.position);
+        out
+    }
+
+    /// Clip a triangle and lay out what is left of it, up to two triangles.
+    pub(crate) fn place(
+        corners: [&ClipVertex; 3],
+        width: usize,
+        height: usize,
+        out: &mut Vec<Placed>,
+    ) {
+        let clipped = clip_triangle_near(corners[0], corners[1], corners[2]);
+        for (a, b, c) in clipped.triangles() {
+            let corners = [clipped.get(a), clipped.get(b), clipped.get(c)];
+            out.extend(Self::place_clipped(corners, width, height));
+        }
+    }
+
+    fn place_clipped(corners: [&ClipVertex; 3], width: usize, height: usize) -> Option<Placed> {
         let half_w = width as f32 * 0.5;
         let half_h = height as f32 * 0.5;
-
-        // Transform to screen space
-        let p0 = Vec2::new(
-            (cv0.position.x / cv0.position.w) * half_w + half_w,
-            (-cv0.position.y / cv0.position.w) * half_h + half_h,
-        );
-        let p1 = Vec2::new(
-            (cv1.position.x / cv1.position.w) * half_w + half_w,
-            (-cv1.position.y / cv1.position.w) * half_h + half_h,
-        );
-        let p2 = Vec2::new(
-            (cv2.position.x / cv2.position.w) * half_w + half_w,
-            (-cv2.position.y / cv2.position.w) * half_h + half_h,
-        );
+        let [p0, p1, p2] = corners.map(|v| {
+            Vec2::new(
+                (v.position.x / v.position.w) * half_w + half_w,
+                (-v.position.y / v.position.w) * half_h + half_h,
+            )
+        });
 
         // Triangle area (2x, signed)
         let area = Self::edge(p0, p1, p2);
-        if area.abs() < 0.001 {
-            return; // Degenerate
+        // Written so that an area that is not a number is turned away too.
+        if !area.is_finite() || area.abs() < 0.001 {
+            return None;
         }
-        let inv_area = 1.0 / area;
-
-        // Perspective-correct varying attributes
-        let vary0 = cv0.varying.correct(cv0.position.w);
-        let vary1 = cv1.varying.correct(cv1.position.w);
-        let vary2 = cv2.varying.correct(cv2.position.w);
-        let iz0 = 1.0 / cv0.position.w;
-        let iz1 = 1.0 / cv1.position.w;
-        let iz2 = 1.0 / cv2.position.w;
 
         // Bounding box, clamped to screen
-        let min_x = p0.x.min(p1.x).min(p2.x).max(0.0) as usize;
-        let max_x = (p0.x.max(p1.x).max(p2.x).ceil() as usize).min(width);
-        let min_y = p0.y.min(p1.y).min(p2.y).max(0.0) as usize;
-        let max_y = (p0.y.max(p1.y).max(p2.y).ceil() as usize).min(height);
+        let min = p0.min(p1).min(p2).max(Vec2::ZERO);
+        let max = p0.max(p1).max(p2).ceil();
+        let columns = min.x as usize..(max.x as usize).min(width);
+        let rows = min.y as usize..(max.y as usize).min(height);
+        if columns.is_empty() || rows.is_empty() {
+            return None;
+        }
+        Some(Placed {
+            corners: [p0, p1, p2],
+            inv_area: 1.0 / area,
+            varyings: corners.map(|v| v.varying.correct(v.position.w)),
+            inv_w: corners.map(|v| 1.0 / v.position.w),
+            columns,
+            rows,
+        })
+    }
 
-        // Rasterize all pixels in bounding box, testing with edge functions
-        for y in min_y..max_y {
+    /// Fill in the part of a triangle that falls in this band, testing every
+    /// pixel of its bounding box with edge functions.
+    pub(crate) fn fill<F: FragmentProgram>(
+        program: &F,
+        uniform: &F::Uniform,
+        triangle: &Placed,
+        band: &mut Band,
+    ) {
+        let [p0, p1, p2] = triangle.corners;
+        let [iz0, iz1, iz2] = triangle.inv_w;
+        let [vary0, vary1, vary2] = &triangle.varyings;
+        let inv_area = triangle.inv_area;
+        let columns = triangle.columns.clone();
+
+        let band_rows = band.depth.len() / band.width;
+        let first = triangle.rows.start.max(band.first_row);
+        let last = triangle.rows.end.min(band.first_row + band_rows);
+        for y in first..last {
+            let start = (y - band.first_row) * band.width;
+            let depths = &mut band.depth[start..start + band.width][columns.clone()];
+            let colors = &mut band.color[start * 4..(start + band.width) * 4]
+                [columns.start * 4..columns.end * 4];
             let fy = y as f32 + 0.5; // pixel center
 
             // The part of each edge function that is the same along the row.
             let row0 = (fy - p1.y) * (p2.x - p1.x);
             let row1 = (fy - p2.y) * (p0.x - p2.x);
             let row2 = (fy - p0.y) * (p1.x - p0.x);
-            for x in min_x..max_x {
+            let pixels = depths.iter_mut().zip(colors.as_chunks_mut::<4>().0);
+            for (x, (depth, color)) in columns.clone().zip(pixels) {
                 let fx = x as f32 + 0.5; // pixel center
 
                 // Barycentric weights via edge functions
@@ -139,7 +172,7 @@ impl Raster {
                 let w1 = ((fx - p2.x) * (p0.y - p2.y) - row1) * inv_area;
                 let w2 = ((fx - p0.x) * (p1.y - p0.y) - row2) * inv_area;
 
-                // Inside test — pixel center must be inside triangle
+                // Inside test: pixel center must be inside triangle
                 if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
                     continue;
                 }
@@ -147,20 +180,12 @@ impl Raster {
                 // Only 1/w runs evenly across the screen, so that is what
                 // gets interpolated. The depth is the distance itself.
                 let frag_depth = 1.0 / (w0 * iz0 + w1 * iz1 + w2 * iz2);
-
-                // Depth test
-                if frag_depth <= depth.get(x, y) {
-                    depth.set(x, y, frag_depth);
-
-                    // Interpolate varying (perspective-correct)
-                    let frag_varying =
-                        Vertex::interpolate(&vary0, &vary1, &vary2, w0, w1, w2, frag_depth);
-
-                    // Execute fragment shader
-                    let mut frag_color = Vec4::ZERO;
-                    fragment_program.main(uniform, &frag_varying, &mut frag_color);
-
-                    target.set(x, y, frag_color);
+                if frag_depth <= *depth {
+                    *depth = frag_depth;
+                    let varying = Vertex::interpolate(vary0, vary1, vary2, w0, w1, w2, frag_depth);
+                    let mut shaded = Vec4::ZERO;
+                    program.main(uniform, &varying, &mut shaded);
+                    *color = shaded.to_array();
                 }
             }
         }

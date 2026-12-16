@@ -84,3 +84,44 @@ fn the_depth_buffer_holds_the_distance() {
     assert!((renderer.depth_buffer.get(50, 50) - 5.0).abs() < 0.01);
     assert_eq!(renderer.depth_buffer.get(2, 2), f32::INFINITY);
 }
+
+/// The picture is drawn in bands, which must not show.
+#[test]
+fn a_shape_has_no_seams_at_any_size() {
+    for (width, height) in [(1, 1), (3, 200), (200, 3), (97, 131)] {
+        let mut scene = Scene::new();
+        scene.add_mesh(cube(
+            RED,
+            Vec3::new(0.0, 0.0, -2.0),
+            Vec3::new(50.0, 50.0, 0.5),
+        ));
+        let camera = Camera {
+            projection: Mat4::perspective_rh(90f32.to_radians(), 1.0, 0.1, 100.0),
+            view: Mat4::IDENTITY,
+        };
+        let mut renderer = Renderer::new();
+        renderer.resize(width, height);
+        renderer.clear([0.0; 4]);
+        renderer.render(&camera, &scene);
+        for (x, y) in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
+            assert_eq!(
+                renderer.color_buffer.get(x, y).w,
+                1.0,
+                "{width}x{height} at {x},{y}"
+            );
+        }
+    }
+}
+
+#[test]
+fn odd_scenes_do_not_panic() {
+    let mut renderer = Renderer::new();
+    renderer.resize(0, 0);
+    renderer.render(&Camera::new(), &Scene::new());
+    for bad in [f32::NAN, f32::INFINITY, 0.0, 1e30] {
+        draw(vec![
+            cube(RED, Vec3::splat(bad), Vec3::ONE),
+            cube(RED, Vec3::ZERO, Vec3::splat(bad)),
+        ]);
+    }
+}

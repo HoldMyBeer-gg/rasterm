@@ -29,6 +29,18 @@ impl DepthBuffer {
         }
     }
 
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    pub(crate) fn data_mut(&mut self) -> &mut [f32] {
+        &mut self.buffer
+    }
+
     pub fn clear(&mut self) {
         self.buffer.fill(f32::INFINITY);
     }
