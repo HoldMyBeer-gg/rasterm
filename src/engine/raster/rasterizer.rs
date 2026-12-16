@@ -126,14 +126,18 @@ impl Raster {
         // Rasterize all pixels in bounding box, testing with edge functions
         for y in min_y..max_y {
             let fy = y as f32 + 0.5; // pixel center
+
+            // The part of each edge function that is the same along the row.
+            let row0 = (fy - p1.y) * (p2.x - p1.x);
+            let row1 = (fy - p2.y) * (p0.x - p2.x);
+            let row2 = (fy - p0.y) * (p1.x - p0.x);
             for x in min_x..max_x {
                 let fx = x as f32 + 0.5; // pixel center
-                let frag = Vec2::new(fx, fy);
 
                 // Barycentric weights via edge functions
-                let w0 = Self::edge(p1, p2, frag) * inv_area;
-                let w1 = Self::edge(p2, p0, frag) * inv_area;
-                let w2 = Self::edge(p0, p1, frag) * inv_area;
+                let w0 = ((fx - p1.x) * (p2.y - p1.y) - row0) * inv_area;
+                let w1 = ((fx - p2.x) * (p0.y - p2.y) - row1) * inv_area;
+                let w2 = ((fx - p0.x) * (p1.y - p0.y) - row2) * inv_area;
 
                 // Inside test — pixel center must be inside triangle
                 if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {

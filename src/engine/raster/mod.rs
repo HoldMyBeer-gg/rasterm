@@ -7,4 +7,4 @@ mod vertex;
 pub use depth::DepthBuffer;
 pub use rasterizer::Raster;
 pub use shader::{FragmentProgram, VertexProgram};
-pub use vertex::Vertex;
+pub use vertex::{Attributes, Vertex, MAX_ATTRIBUTES};
