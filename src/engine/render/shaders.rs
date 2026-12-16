@@ -77,7 +77,7 @@ impl VertexProgram for BasicVertexShader {
         *position = uniform.projection * view_pos;
 
         // Transform normal to world space
-        let mut out_data = vertex.data.clone();
+        let mut out_data = vertex.data;
         if out_data.len() >= 6 {
             let n = Vec4::new(out_data[3], out_data[4], out_data[5], 0.0);
             let world_n = uniform.normal_matrix * n;
@@ -149,7 +149,7 @@ impl VertexProgram for TexturedVertexShader {
         let view_pos = uniform.view * world_pos;
         *position = uniform.projection * view_pos;
 
-        let mut out_data = vertex.data.clone();
+        let mut out_data = vertex.data;
         if out_data.len() >= 6 {
             let n = Vec4::new(out_data[3], out_data[4], out_data[5], 0.0);
             let world_n = uniform.normal_matrix * n;

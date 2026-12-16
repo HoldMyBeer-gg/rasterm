@@ -80,6 +80,11 @@ impl Texture {
         self.height
     }
 
+    /// Every pixel, RGBA, row by row.
+    pub(crate) fn data_mut(&mut self) -> &mut [f32] {
+        &mut self.data
+    }
+
     #[inline(always)]
     pub fn get(&self, x: usize, y: usize) -> Vec4 {
         debug_assert!(x < self.width && y < self.height);

@@ -1,4 +1,5 @@
-/// Depth buffer for Z-buffering
+/// Depth buffer for Z-buffering: how far away the nearest thing drawn at each
+/// pixel is, or infinity where nothing has been drawn
 pub struct DepthBuffer {
     width: usize,
     height: usize,
@@ -26,6 +27,18 @@ impl DepthBuffer {
         unsafe {
             *self.buffer.get_unchecked_mut(y * self.width + x) = depth;
         }
+    }
+
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    pub(crate) fn data_mut(&mut self) -> &mut [f32] {
+        &mut self.buffer
     }
 
     pub fn clear(&mut self) {
